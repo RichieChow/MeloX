@@ -405,6 +405,19 @@ final class NeteaseAPI {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            // Native resolution only produced a trial fragment (or no URL):
+            // fall back to the ChKSz NetEase music-source plugin, if the user
+            // installed and enabled it, so VIP tracks play in full anywhere
+            // in the app instead of only from plugin search results.
+            if case APIError.noPlayableSource = error, !Task.isCancelled,
+               let fallback = try? await MusicSourceLibrary.shared.resolve(
+                   MusicSourceTrackID(
+                       packageID: "com.chksz.netease",
+                       trackID: String(id)
+                   )
+               ) {
+                return fallback
+            }
             // YesPlayMusic 在未登录时使用网易云官方外链。iOS 先尝试上面的
             // HTTPS 化原始音源，仅在失败时保留这个官方兜底，避免静默卡在 00:00。
             guard settings.cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -438,6 +451,7 @@ final class NeteaseAPI {
             data: data
         )
         guard let source = response.data.first(where: { $0.id == id }),
+              source.freeTrialInfo == nil,
               let string = source.url,
               let url = securePlaybackURL(from: string) else {
             throw APIError.noPlayableSource
