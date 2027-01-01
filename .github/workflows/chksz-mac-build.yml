@@ -1,0 +1,79 @@
+name: Build MeloX ChKSz fallback (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - chksz-mac
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: Build macOS DMG (Apple Silicon)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_APP=""
+          for candidate in /Applications/Xcode_27.1.app /Applications/Xcode_27.1.0.app /Applications/Xcode.app; do
+            if [[ -d "${candidate}" ]]; then
+              XCODE_APP="${candidate}"
+              break
+            fi
+          done
+          if [[ -z "${XCODE_APP}" ]]; then
+            echo "No supported Xcode installation found"
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          xcodebuild -version
+
+      - name: Build DMG
+        shell: bash
+        env:
+          MELOX_MAC_ARCHS: arm64
+        run: ./build_macos_dmg.sh
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeloX-ChKSz-macOS
+          path: build/MeloX-macOS-Apple-Silicon.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish release assets
+    needs: [macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: chksz-mac-v0.7.0
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          NOTES="MeloX Desktop 0.7.0 + ChKSz 全域兜底补丁：原生解析只给试听片段时，自动转 ChKSz 网易云插件（com.chksz.netease，需自行在音乐插件源里导入并填 API Key）解析整首，歌单/曲库等任何地方点会员歌都能整首播放。Apple Silicon DMG，未签名未公证，被系统拦时运行 xattr -dr com.apple.quarantine \"/Applications/MeloX Desktop.app\"。"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "MeloX Desktop 0.7.0 ChKSz 兜底版" \
+              --notes "$NOTES"
+          fi
